@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#12060a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Для тебя">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="description" content="Пуполичка, я тебя люблю">
+<meta property="og:title" content="Для тебя 💌">
+<meta property="og:description" content="Нажми, чтобы открыть">
+<meta property="og:type" content="website">
+<link rel="manifest" href="manifest.json">
+<title>Для тебя</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%;overflow:hidden;background:#12060a;font-family:-apple-system,"Segoe UI",Roboto,Arial,sans-serif;
+    overscroll-behavior:none;touch-action:manipulation}
+  body{display:flex;align-items:center;justify-content:center}
+  canvas{display:block;position:absolute;inset:0;width:100%;height:100%}
+  #stage{position:relative;width:100%;height:100%;overflow:hidden;
+    background:radial-gradient(ellipse at 50% 45%,#2a0b14 0%,#170709 45%,#0c0406 100%)}
+  #start{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;
+    justify-content:center;gap:26px;z-index:5;transition:opacity .8s ease, transform .8s ease}
+  #start.hide{opacity:0;transform:scale(1.08);pointer-events:none}
+  .env{width:150px;height:110px;position:relative;cursor:pointer;animation:float 3.4s ease-in-out infinite}
+  .env .body{position:absolute;inset:0;border-radius:8px;
+    background:linear-gradient(160deg,#ffd9e2,#f7a8bd 60%,#e07d99);
+    box-shadow:0 14px 40px rgba(255,120,160,.35),inset 0 -6px 14px rgba(180,60,90,.35)}
+  .env .flap{position:absolute;left:0;top:0;width:0;height:0;
+    border-left:75px solid transparent;border-right:75px solid transparent;
+    border-top:62px solid #ffc2d2;filter:drop-shadow(0 3px 4px rgba(150,50,80,.35))}
+  .env .seal{position:absolute;left:50%;top:52%;transform:translate(-50%,-50%);
+    width:34px;height:34px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#ff6b8f,#c81e4a);
+    box-shadow:0 0 18px rgba(255,80,120,.8)}
+  @keyframes float{0%,100%{transform:translateY(0) rotate(-2deg)}50%{transform:translateY(-12px) rotate(2deg)}}
+  .hint{color:#ffc9d8;font-size:15px;letter-spacing:.14em;text-transform:uppercase;opacity:.75}
+  #caption{position:absolute;left:0;right:0;bottom:9%;text-align:center;z-index:4;
+    color:#ffe6ee;font-size:clamp(20px,6vw,40px);font-weight:600;letter-spacing:.02em;
+    text-shadow:0 0 22px rgba(255,90,140,.85),0 0 60px rgba(255,60,110,.45);
+    opacity:0;transform:translateY(26px);transition:opacity 1.1s ease,transform 1.1s ease;pointer-events:none;
+    padding:0 16px}
+  #caption.show{opacity:1;transform:translateY(0)}
+  #caption.fade{opacity:0;transform:translateY(-14px);transition:opacity 1.6s ease,transform 1.6s ease}
+  #replay{position:absolute;bottom:22px;left:50%;transform:translateX(-50%);z-index:6;
+    color:#ffb9cd;font-size:13px;letter-spacing:.12em;text-transform:uppercase;
+    background:rgba(255,120,160,.12);border:1px solid rgba(255,150,180,.35);
+    padding:10px 22px;border-radius:999px;opacity:0;pointer-events:none;transition:opacity .8s ease}
+  #replay.show{opacity:.9;pointer-events:auto}
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="c"></canvas>
+  <div id="start">
+    <div class="env" id="env"><div class="body"></div><div class="flap"></div><div class="seal"></div></div>
+    <div class="hint">нажми, чтобы открыть</div>
+  </div>
+  <div id="caption">Пуполичка, я тебя люблю</div>
+  <div id="replay">ещё раз</div>
+</div>
+<script>
+(function(){
+  const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+  const startEl = document.getElementById('start'), captionEl = document.getElementById('caption');
+  const replayEl = document.getElementById('replay');
+  let W=0,H=0,DPR=1;
+
+  function resize(){
+    DPR = Math.min(window.devicePixelRatio||1, 2);
+    W = cv.clientWidth; H = cv.clientHeight;
+    cv.width = W*DPR; cv.height = H*DPR;
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+  }
+  window.addEventListener('resize', ()=>{ resize(); if(state.phase==='idle') drawIdle(); });
+
+  const GRID_U = 16, GRID_V = 13;
+  const LAYERS = 7;
+  const PETALS = 6;
+
+  function petal(layer, i, u, v, bloom){
+    const t = layer / (LAYERS-1);
+    const ang = (i/PETALS)*Math.PI*2 + layer*0.55;
+    const open = bloom;
+    const r0 = 0.10 + t*0.78;
+    const w  = (0.30 + t*0.55) * (0.55 + 0.45*open);
+    const h  = (0.16 + t*0.30) * (0.35 + 0.65*open);
+    const curl = (1-open)*0.55;
+    const lx = u * w;
+    const ly = v * h * (1 - 0.35*u*u) + curl*0.25*Math.cos(u*Math.PI*0.5);
+    const lz = (1 - u*u) * (0.35 + 0.65*open) * (0.25 + t*0.9) - v*v*0.12;
+    const ca = Math.cos(ang), sa = Math.sin(ang);
+    const x = (r0 + ly) * ca - lx * sa;
+    const z = (r0 + ly) * sa + lx * ca;
+    const y = -lz * (0.9 - 0.35*t) + t*0.10*Math.sin(ang*2.0);
+    return [x, y, z];
+  }
+
+  const CHARS = 'я тебя люблю '.split('');
+  let pts = [];
+  function buildPoints(){
+    pts = [];
+    for(let layer=0; layer<LAYERS; layer++){
+      for(let i=0; i<PETALS; i++){
+        for(let gu=0; gu<GRID_U; gu++){
+          for(let gv=0; gv<GRID_V; gv++){
+            const u = (gu/(GRID_U-1))*2-1;
+            const v = (gv/(GRID_V-1))*2-1;
+            const p = petal(layer,i,u,v,1);
+            const shade = 0.35 + 0.65*Math.abs(Math.cos((u+v)*1.7 + layer*0.9));
+            pts.push({
+              p, layer, i, u, v,
+              ch: CHARS[(gu*3 + gv*7 + layer*5 + i*11) % CHARS.length],
+              shade,
+              seed: Math.random()
+            });
+          }
+        }
+      }
+    }
+  }
+  buildPoints();
+
+  const state = { phase:'idle', t0:0, bloom:0, yaw:0, dust:0 };
+
+  function drawIdle(){ ctx.clearRect(0,0,W,H); }
+
+  let zbuf = [], cbuf = [];
+  function project(p, yaw, scale, cx, cy){
+    const ca = Math.cos(yaw), sa = Math.sin(yaw);
+    const x = p[0]*ca - p[2]*sa;
+    const z = p[0]*sa + p[2]*ca;
+    const y = p[1];
+    const persp = 2.6 / (2.6 + z*0.55);
+    return [cx + x*scale*persp, cy + y*scale*persp, z];
+  }
+
+  function render(bloom, yaw, dust, time){
+    ctx.clearRect(0,0,W,H);
+    const scale = Math.min(W,H)*0.42;
+    const cx = W/2, cy = H*0.44;
+    const cell = Math.max(3, Math.round(Math.min(W,H)/150));
+    const cols = Math.ceil(W/cell), rows = Math.ceil(H/cell);
+    if(zbuf.length !== cols*rows){ zbuf = new Float32Array(cols*rows); cbuf = new Array(cols*rows); }
+    zbuf.fill(1e9); cbuf.fill(null);
+
+    const fontSize = Math.max(5, Math.round(Math.min(W,H)/95));
+
+    for(let k=0;k<pts.length;k++){
+      const q = pts[k];
+      const localBloom = Math.max(0, Math.min(1, bloom*1.35 - q.layer*0.06));
+      const p = petal(q.layer, q.i, q.u, q.v, localBloom);
+      let [sx, sy, depth] = project(p, yaw, scale, cx, cy);
+
+      if(dust > 0){
+        const d = dust;
+        const dir = q.seed*Math.PI*2;
+        const spd = 60 + q.seed*260;
+        sx += Math.cos(dir)*spd*d + Math.sin(time*0.001 + q.seed*9)*22*d;
+        sy += Math.sin(dir)*spd*d*0.8 - (120 + q.seed*220)*d + Math.sin(time*0.0013 + q.seed*5)*16*d;
+        depth += q.seed*3*d;
+      }
+
+      const gx = Math.floor(sx/cell), gy = Math.floor(sy/cell);
+      if(gx<0||gy<0||gx>=cols||gy>=rows) continue;
+      const idx = gy*cols+gx;
+      if(depth < zbuf[idx]){
+        zbuf[idx] = depth;
+        cbuf[idx] = {sx, sy, ch:q.ch, shade:q.shade, depth, seed:q.seed, dust};
+      }
+    }
+
+    ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.font = fontSize+'px "Courier New",monospace';
+
+    for(let i=0;i<cbuf.length;i++){
+      const c = cbuf[i];
+      if(!c) continue;
+      const fade = 1 - Math.min(1, c.dust*1.15);
+      if(fade <= 0.02) continue;
+      const depthShade = Math.max(0.25, 1 - (c.depth+1.2)*0.22);
+      const s = c.shade * depthShade;
+      const r = Math.round(255 * (0.55 + 0.45*s));
+      const g = Math.round(255 * (0.18 + 0.42*s));
+      const b = Math.round(255 * (0.28 + 0.40*s));
+      ctx.globalAlpha = fade * (0.55 + 0.45*s);
+      ctx.fillStyle = 'rgb('+r+','+g+','+b+')';
+      ctx.fillText(c.ch, c.sx, c.sy);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  const T_BLOOM = 2600, T_HOLD = 2400, T_DUST = 2600;
+
+  function loop(now){
+    if(!state.t0) state.t0 = now;
+    const el = now - state.t0;
+
+    if(state.phase === 'play'){
+      const b = Math.min(1, el / T_BLOOM);
+      state.bloom = 1 - Math.pow(1-b, 3);
+      state.yaw = el * 0.00035 + 0.6;
+
+      if(el > T_BLOOM*0.55) captionEl.classList.add('show');
+      if(el > T_BLOOM + T_HOLD){
+        const d = Math.min(1, (el - T_BLOOM - T_HOLD) / T_DUST);
+        state.dust = d*d;
+        if(d > 0.12) captionEl.classList.add('fade');
+      }
+      if(el > T_BLOOM + T_HOLD + T_DUST + 400){
+        state.phase = 'done';
+        replayEl.classList.add('show');
+      }
+      render(state.bloom, state.yaw, state.dust, now);
+    } else if(state.phase === 'done'){
+      render(1, state.yaw + 0.0002, 1, now);
+    }
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+
+  function play(){
+    startEl.classList.add('hide');
+    captionEl.classList.remove('show','fade');
+    replayEl.classList.remove('show');
+    state.phase = 'play';
+    state.t0 = 0;
+    state.bloom = 0; state.dust = 0; state.yaw = 0.6;
+  }
+  document.getElementById('env').addEventListener('click', play);
+  startEl.addEventListener('click', play);
+  replayEl.addEventListener('click', ()=>{ state.phase='idle'; play(); });
+
+  resize();
+  drawIdle();
+})();
+</script>
+</body>
+</html>
